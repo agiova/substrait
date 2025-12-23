@@ -1,0 +1,95 @@
+name: "dialect test file for semantic relations"
+
+# Semantic relations extend the relational model for AI/LLM-powered data processing
+# Reference: LOTUS Semantic Operators (https://arxiv.org/abs/2407.11418)
+
+supported_relations:
+  # SemanticFilterRel - Filter rows based on natural language predicate
+  - relation: SEMANTIC_FILTER
+    description: "Filter rows by evaluating a natural language predicate with an LLM"
+    required_fields:
+      - predicate
+      - config
+    optional_fields:
+      - default_value
+      - return_all
+      - return_explanations
+      - cascade_config
+
+  # SemanticJoinRel - Join relations based on natural language predicate
+  - relation: SEMANTIC_JOIN
+    description: "Join two relations based on a natural language predicate evaluated by an LLM"
+    required_fields:
+      - predicate
+      - left_column
+      - right_column
+      - config
+    join_types:
+      - INNER
+      - LEFT
+      - RIGHT
+      - OUTER
+    optional_fields:
+      - default_value
+      - cascade_config
+
+  # SemanticAggRel - Aggregate with natural language (summarization)
+  - relation: SEMANTIC_AGG
+    description: "Aggregate/summarize records using natural language instruction"
+    required_fields:
+      - user_instruction
+      - config
+    optional_fields:
+      - grouping_expressions
+      - output_column
+
+# Configuration messages
+supported_configs:
+  - name: LanguageModelConfig
+    required_fields:
+      - model_id
+    optional_fields:
+      - api_base
+      - max_tokens
+      - temperature
+
+  - name: SemanticOperatorConfig
+    required_fields:
+      - lm_config
+    optional_fields:
+      - helper_lm_config
+      - strategy
+      - examples
+      - system_prompt
+
+  - name: NaturalLanguageExpression
+    required_fields:
+      - expression
+    optional_fields:
+      - referenced_columns
+
+  - name: CascadeConfig
+    optional_fields:
+      - recall_target
+      - precision_target
+      - sampling_percentage
+      - failure_probability
+      - proxy_model
+
+# Reasoning strategies
+supported_reasoning_strategies:
+  - REASONING_STRATEGY_UNSPECIFIED
+  - REASONING_STRATEGY_NONE
+  - REASONING_STRATEGY_COT
+  - REASONING_STRATEGY_ZS_COT
+
+# Natural language expression format
+langex_format:
+  column_reference_pattern: "{column_name}"
+  examples:
+    - expression: "{review} expresses positive sentiment"
+      referenced_columns: ["review"]
+    - expression: "{feedback} is about the product {product_name}"
+      referenced_columns: ["feedback", "product_name"]
+    - expression: "Summarize the issues in {complaint_text}"
+      referenced_columns: ["complaint_text"]

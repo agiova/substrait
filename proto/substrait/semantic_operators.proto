@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: Apache-2.0
+syntax = "proto3";
+
+package substrait;
+
+import "substrait/algebra.proto";
+import "substrait/extensions/extensions.proto";
+import "substrait/type.proto";
+
+option csharp_namespace = "Substrait.Protobuf";
+option go_package = "github.com/substrait-io/substrait-protobuf/go/substraitpb";
+option java_multiple_files = true;
+option java_package = "io.substrait.proto";
+
+// =============================================================================
+// Semantic Operators for Substrait
+// =============================================================================
+//
+// Semantic operators extend relational operators to handle unstructured data
+// processing with AI/LLM capabilities. They are parameterized by natural
+// language expressions (langex) that define operation semantics.
+//
+// Reference: LOTUS Semantic Operators (https://arxiv.org/abs/2407.11418)
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Configuration Messages
+// -----------------------------------------------------------------------------
+
+// Configuration for the language model used in semantic operations
+message LanguageModelConfig {
+  // The model identifier (e.g., "gpt-4o", "gpt-4o-mini", "llama3.2", "claude-3-sonnet")
+  // Uses LiteLLM model naming convention for cross-provider compatibility
+  string model_id = 1;
+
+  // Optional API base URL for self-hosted or custom endpoint models
+  string api_base = 2;
+
+  // Maximum tokens to generate in the response
+  uint32 max_tokens = 3;
+
+  // Temperature for sampling (0.0 = deterministic, 1.0 = maximum randomness)
+  // Recommended: 0.0 for classification/filtering, 0.3-0.7 for generation
+  float temperature = 4;
+
+  // Additional provider-specific configuration
+  substrait.extensions.AdvancedExtension advanced_extension = 10;
+}
+
+// Reasoning strategy for chain-of-thought and other reasoning approaches
+enum ReasoningStrategy {
+  REASONING_STRATEGY_UNSPECIFIED = 0;
+
+  // Direct inference without explicit reasoning
+  REASONING_STRATEGY_NONE = 1;
+
+  // Chain-of-thought reasoning with few-shot examples
+  // Requires examples with reasoning field populated
+  REASONING_STRATEGY_COT = 2;
+
+  // Zero-shot chain-of-thought reasoning
+  // Model generates reasoning before answering without examples
+  REASONING_STRATEGY_ZS_COT = 3;
+}
+
+// A natural language expression (langex) used to parameterize semantic operators
+// Column references are denoted by curly braces: {column_name}
+//
+// Examples:
+//   - "{review_text} expresses positive sentiment"
+//   - "{feedback} is discussing the product {product_name}"
+//   - "Summarize the key issues in {complaint_text}"
+message NaturalLanguageExpression {
+  // The natural language expression string with column references in {brackets}
+  string expression = 1;
+
+  // List of column names referenced in the expression (extracted from {brackets})
+  // Used for validation and query planning
+  repeated string referenced_columns = 2;
+}
+
+// Example data for few-shot learning in semantic operators
+message SemanticExample {
+  // Input data for the example as key-value pairs
+  // Keys are column names, values are the text content
+  map<string, string> input_data = 1;
+
+  // Expected output/answer for the example
+  // For filter: "true" or "false"
+  // For join: "true" or "false"
+  // For agg: the expected summary text
+  string answer = 2;
+
+  // Optional chain-of-thought reasoning explaining the answer
+  // Required when using REASONING_STRATEGY_COT
+  string reasoning = 3;
+}
+
+// Common configuration shared across semantic operators
+message SemanticOperatorConfig {
+  // The language model configuration to use
+  LanguageModelConfig lm_config = 1;
+
+  // Optional helper/smaller language model for cascade optimization
+  // When set, enables two-stage inference: helper model first, main model for uncertain cases
+  LanguageModelConfig helper_lm_config = 2;
+
+  // Reasoning strategy to apply
+  ReasoningStrategy strategy = 3;
+
+  // Few-shot examples for the operation
+  // Improves accuracy by showing the model example inputs and expected outputs
+  repeated SemanticExample examples = 4;
+
+  // Optional custom system prompt to override default prompts
+  string system_prompt = 5;
+
+  // Additional configuration for extensions
+  substrait.extensions.AdvancedExtension advanced_extension = 10;
+}
+
+// Configuration for cascade optimization in semantic operators
+// Cascade uses a cheaper/faster model to handle high-confidence cases,
+// routing only uncertain cases to the main (more expensive) model
+message CascadeConfig {
+  // Target recall for cascade optimization (0.0 - 1.0)
+  // Higher values ensure fewer false negatives but may increase cost
+  float recall_target = 1;
+
+  // Target precision for cascade optimization (0.0 - 1.0)
+  // Higher values ensure fewer false positives but may increase cost
+  float precision_target = 2;
+
+  // Percentage of data to sample for learning cascade thresholds (0.0 - 1.0)
+  float sampling_percentage = 3;
+
+  // Acceptable failure probability for meeting recall/precision targets
+  float failure_probability = 4;
+
+  // Proxy model type for cascade
+  ProxyModel proxy_model = 5;
+
+  enum ProxyModel {
+    PROXY_MODEL_UNSPECIFIED = 0;
+
+    // Use helper_lm_config as the proxy model
+    PROXY_MODEL_HELPER_LM = 1;
+
+    // Use embedding similarity as proxy (requires retrieval model)
+    PROXY_MODEL_EMBEDDING = 2;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Semantic Filter Relation
+// -----------------------------------------------------------------------------
+//
+// Filters rows based on a natural language predicate evaluated by an LLM.
+// Analogous to FilterRel but with an LLM-evaluated condition instead of
+// a traditional boolean expression.
+//
+// LOTUS equivalent: df.sem_filter("{column} satisfies predicate")
+//
+// Example:
+//   Input:  | id | review_text                          |
+//           | 1  | "Great product, love it!"            |
+//           | 2  | "Terrible, broke after one day"      |
+//           | 3  | "Works as expected, good value"      |
+//
+//   Predicate: "{review_text} expresses negative sentiment"
+//
+//   Output: | id | review_text                          |
+//           | 2  | "Terrible, broke after one day"      |
+//
+message SemanticFilterRel {
+  RelCommon common = 1;
+
+  // The input relation to filter
+  Rel input = 2;
+
+  // The natural language predicate for filtering
+  // Must evaluate to true/false for each row
+  NaturalLanguageExpression predicate = 3;
+
+  // Semantic operator configuration (LLM, examples, reasoning strategy)
+  SemanticOperatorConfig config = 4;
+
+  // Default boolean value when model output cannot be parsed
+  // Recommended: false (conservative filtering)
+  bool default_value = 5;
+
+  // If true, return all rows with a boolean label column instead of filtering
+  // Useful for debugging or when downstream operations need all rows
+  bool return_all = 6;
+
+  // If true, include explanation column with model's reasoning
+  bool return_explanations = 7;
+
+  // Optional cascade configuration for cost optimization
+  CascadeConfig cascade_config = 8;
+
+  substrait.extensions.AdvancedExtension advanced_extension = 10;
+}
+
+// -----------------------------------------------------------------------------
+// Semantic Join Relation
+// -----------------------------------------------------------------------------
+//
+// Joins two relations based on a natural language predicate evaluated by an LLM.
+// Analogous to JoinRel but with an LLM-evaluated join condition instead of
+// equality or comparison predicates.
+//
+// LOTUS equivalent: df1.sem_join(df2, "{left_col} relates to {right_col}")
+//
+// Example:
+//   Left:   | feedback_id | feedback_text                        |
+//           | 1           | "The XPhone battery dies quickly"    |
+//           | 2           | "Love my new ProBook laptop"         |
+//
+//   Right:  | product_id | product_name | category |
+//           | P1         | XPhone       | Phones   |
+//           | P2         | ProBook      | Laptops  |
+//
+//   Predicate: "{feedback_text} is about the product {product_name}"
+//
+//   Output: | feedback_id | feedback_text                     | product_id | product_name | category |
+//           | 1           | "The XPhone battery dies quickly" | P1         | XPhone       | Phones   |
+//           | 2           | "Love my new ProBook laptop"      | P2         | ProBook      | Laptops  |
+//
+message SemanticJoinRel {
+  RelCommon common = 1;
+
+  // The left input relation
+  Rel left = 2;
+
+  // The right input relation
+  Rel right = 3;
+
+  // The natural language predicate for the join condition
+  // Should reference columns from both left and right relations
+  NaturalLanguageExpression predicate = 4;
+
+  // Column name from left relation referenced in predicate
+  string left_column = 5;
+
+  // Column name from right relation referenced in predicate
+  string right_column = 6;
+
+  // Semantic operator configuration
+  SemanticOperatorConfig config = 7;
+
+  // Join type
+  SemanticJoinType type = 8;
+
+  enum SemanticJoinType {
+    SEMANTIC_JOIN_TYPE_UNSPECIFIED = 0;
+    SEMANTIC_JOIN_TYPE_INNER = 1;
+    SEMANTIC_JOIN_TYPE_LEFT = 2;
+    SEMANTIC_JOIN_TYPE_RIGHT = 3;
+    SEMANTIC_JOIN_TYPE_OUTER = 4;
+  }
+
+  // Default boolean value when model output cannot be parsed
+  bool default_value = 9;
+
+  // Optional cascade configuration for cost optimization
+  CascadeConfig cascade_config = 11;
+
+  substrait.extensions.AdvancedExtension advanced_extension = 10;
+}
+
+// -----------------------------------------------------------------------------
+// Semantic Aggregate Relation
+// -----------------------------------------------------------------------------
+//
+// Aggregates records using natural language instructions, typically for
+// summarization or synthesis of text content. Analogous to AggregateRel
+// but with LLM-based aggregation instead of traditional functions like SUM/AVG.
+//
+// Uses hierarchical aggregation for large groups: documents are batched,
+// summarized, then summaries are merged until a final result is produced.
+//
+// LOTUS equivalent: df.sem_agg("{column}", group_by=[...])
+//
+// Example:
+//   Input:  | category | complaint_text                           |
+//           | Phones   | "Battery dies after 2 hours"             |
+//           | Phones   | "Phone overheats during calls"           |
+//           | Laptops  | "Screen flickered then went black"       |
+//
+//   Instruction: "Summarize the customer complaints in {complaint_text}"
+//   Group by: category
+//
+//   Output: | category | summary                                                    |
+//           | Phones   | "Customers report battery and overheating issues..."       |
+//           | Laptops  | "Customer experienced screen failure requiring refund..."  |
+//
+message SemanticAggRel {
+  RelCommon common = 1;
+
+  // The input relation to aggregate
+  Rel input = 2;
+
+  // The natural language instruction for aggregation
+  // Describes how to combine/summarize the grouped records
+  NaturalLanguageExpression user_instruction = 3;
+
+  // Semantic operator configuration
+  SemanticOperatorConfig config = 4;
+
+  // Grouping expressions (for GROUP BY semantics)
+  // If empty, aggregates all rows into a single result
+  repeated Expression grouping_expressions = 5;
+
+  // Output column name for the aggregated result
+  // Default: "summary"
+  string output_column = 6;
+
+  substrait.extensions.AdvancedExtension advanced_extension = 10;
+}

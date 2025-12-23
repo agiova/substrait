@@ -6,6 +6,7 @@ package substrait;
 import "google/protobuf/any.proto";
 import "substrait/extensions/extensions.proto";
 import "substrait/type.proto";
+import "substrait/semantic_operators.proto";
 
 option csharp_namespace = "Substrait.Protobuf";
 option go_package = "github.com/substrait-io/substrait-protobuf/go/substraitpb";
@@ -592,6 +593,13 @@ message Rel {
     ConsistentPartitionWindowRel window = 17;
     ExchangeRel exchange = 15;
     ExpandRel expand = 16;
+
+    // Semantic operators (LLM-powered data processing)
+    // These extend relational operators to handle unstructured data with AI.
+    // Reference: LOTUS Semantic Operators (https://arxiv.org/abs/2407.11418)
+    SemanticFilterRel semantic_filter = 100;
+    SemanticJoinRel semantic_join = 101;
+    SemanticAggRel semantic_agg = 102;
   }
 }
 

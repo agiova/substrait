@@ -1,0 +1,143 @@
+{
+  "$comment": "Customer Feedback Analytics Pipeline - Semantic Operators Example",
+  "$description": "This Substrait plan demonstrates the three core semantic operators: SemanticFilterRel, SemanticJoinRel, and SemanticAggRel working together in a data integration pipeline.",
+  "version": {
+    "majorNumber": 0,
+    "minorNumber": 1,
+    "patchNumber": 0
+  },
+  "extensionUris": [],
+  "relations": [
+    {
+      "root": {
+        "input": {
+          "semanticAgg": {
+            "common": {
+              "emit": {
+                "outputMapping": [0, 1]
+              }
+            },
+            "input": {
+              "semanticJoin": {
+                "common": {
+                  "emit": {
+                    "outputMapping": [0, 1, 2, 3, 4, 5, 6, 7]
+                  }
+                },
+                "left": {
+                  "semanticFilter": {
+                    "common": {
+                      "emit": {
+                        "outputMapping": [0, 1, 2, 3]
+                      }
+                    },
+                    "input": {
+                      "read": {
+                        "common": {
+                          "direct": {}
+                        },
+                        "baseSchema": {
+                          "names": ["id", "text", "source", "timestamp"],
+                          "struct": {
+                            "types": [
+                              {"i64": {"nullability": "NULLABILITY_REQUIRED"}},
+                              {"string": {"nullability": "NULLABILITY_REQUIRED"}},
+                              {"string": {"nullability": "NULLABILITY_NULLABLE"}},
+                              {"timestamp": {"nullability": "NULLABILITY_NULLABLE"}}
+                            ],
+                            "nullability": "NULLABILITY_REQUIRED"
+                          }
+                        },
+                        "namedTable": {
+                          "names": ["feedback"]
+                        }
+                      }
+                    },
+                    "predicate": {
+                      "expression": "{text} expresses a complaint, negative experience, or dissatisfaction",
+                      "referencedColumns": ["text"]
+                    },
+                    "config": {
+                      "lmConfig": {
+                        "modelId": "gpt-4o-mini",
+                        "temperature": 0.0,
+                        "maxTokens": 10
+                      },
+                      "strategy": "REASONING_STRATEGY_NONE"
+                    },
+                    "defaultValue": false,
+                    "returnAll": false
+                  }
+                },
+                "right": {
+                  "read": {
+                    "common": {
+                      "direct": {}
+                    },
+                    "baseSchema": {
+                      "names": ["product_id", "name", "category", "price"],
+                      "struct": {
+                        "types": [
+                          {"string": {"nullability": "NULLABILITY_REQUIRED"}},
+                          {"string": {"nullability": "NULLABILITY_REQUIRED"}},
+                          {"string": {"nullability": "NULLABILITY_REQUIRED"}},
+                          {"fp64": {"nullability": "NULLABILITY_NULLABLE"}}
+                        ],
+                        "nullability": "NULLABILITY_REQUIRED"
+                      }
+                    },
+                    "namedTable": {
+                      "names": ["products"]
+                    }
+                  }
+                },
+                "predicate": {
+                  "expression": "{text} is discussing or complaining about the product {name}",
+                  "referencedColumns": ["text", "name"]
+                },
+                "leftColumn": "text",
+                "rightColumn": "name",
+                "type": "SEMANTIC_JOIN_TYPE_INNER",
+                "config": {
+                  "lmConfig": {
+                    "modelId": "gpt-4o-mini",
+                    "temperature": 0.0,
+                    "maxTokens": 10
+                  },
+                  "strategy": "REASONING_STRATEGY_NONE"
+                },
+                "defaultValue": false
+              }
+            },
+            "userInstruction": {
+              "expression": "Summarize the customer complaints in {text}, identifying common issues and customer sentiment",
+              "referencedColumns": ["text"]
+            },
+            "groupingExpressions": [
+              {
+                "selection": {
+                  "directReference": {
+                    "structField": {
+                      "field": 6
+                    }
+                  },
+                  "rootReference": {}
+                }
+              }
+            ],
+            "config": {
+              "lmConfig": {
+                "modelId": "gpt-4o",
+                "temperature": 0.3,
+                "maxTokens": 500
+              },
+              "strategy": "REASONING_STRATEGY_NONE"
+            },
+            "outputColumn": "issue_summary"
+          }
+        },
+        "names": ["category", "issue_summary"]
+      }
+    }
+  ]
+}
